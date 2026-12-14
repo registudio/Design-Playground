@@ -65,7 +65,12 @@ const browser = await chromium.launch({
   // where the same sequence painted 6 of 6. Left on for a full run it reports failures
   // that are the harness's, not the app's. Use it with FILTER for the WebGL elements;
   // audit-originals.mjs already proves each of them draws and animates.
-  args: process.env.SOFTWARE_GL ? ["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader"] : [],
+  //
+  // Off means off. Chromium has since started falling back to SwiftShader on its own on
+  // a machine with no GPU, as GitHub's runners are, so leaving the flags out no longer
+  // kept WebGL away: twenty GradFlow cards, twelve of them live at once, all drawn on the
+  // CPU, starved the compositor until card and full-screen screenshots took seconds.
+  args: process.env.SOFTWARE_GL ? ["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader"] : ["--disable-webgl", "--disable-webgl2"],
   ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}),
 });
 const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } });
@@ -107,10 +112,19 @@ async function firstPaintAt(frameLocator) {
   } catch { return null; }
 }
 
-/** Screenshot a frame with the overlays hidden and measure it. */
+/**
+ * Screenshot a frame with the overlays hidden and measure it.
+ *
+ * The overlay style is added and removed here rather than passed as screenshot's
+ * `style` option: when a screenshot times out, Playwright leaves that style on the
+ * page, every expand button stays hidden, and the next full-screen click waits out
+ * its timeout and ends the run. A busy WebGL card (GradFlow's) times out like that.
+ */
 async function ink(locator) {
-  try { return measureInk(await locator.screenshot({ style: OVERLAYS, timeout: 3000 })); }
+  const style = await page.addStyleTag({ content: OVERLAYS });
+  try { return measureInk(await locator.screenshot({ timeout: 3000 })); }
   catch (error) { if (process.env.DEBUG) console.log(`  screenshot failed: ${error.message.split("\n")[0]}`); return { share: 0, pixels: 0 }; }
+  finally { await style.evaluate((node) => node.remove()).catch(() => {}); }
 }
 
 async function checkCard(id) {
